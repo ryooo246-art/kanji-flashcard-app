@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- version: v2.0 (2026-10-04) -->
+<!-- version: v3.0 (2026-12-18) -->
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
@@ -7,7 +7,7 @@
 <title>かんじカード♪ よんでみよう</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Mochiy+Pop+One&family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Mochiy+Pop+One&family=Zen+Maru+Gothic:wght@500;700;900&family=Klee+One:wght@400;600&family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -43,6 +43,19 @@
         </select>
       </label>
 
+      <div class="font-block">
+        <label class="option-row">
+          <span>もじの かたち</span>
+          <select id="font-select" class="cute-select">
+            <option value="klee">きょうかしょたい</option>
+            <option value="ud">UDゴシック</option>
+            <option value="maru">まるゴシック</option>
+            <option value="pop">かわいい もじ</option>
+          </select>
+        </label>
+        <div class="font-preview" id="font-preview" aria-hidden="true">シ ツ ソ ン　生きる　二人</div>
+      </div>
+
       <div class="answer-mode-block">
         <span class="answer-mode-title">かんじの こたえかた</span>
         <div class="radio-group" role="radiogroup" aria-label="かんじの こたえかた">
@@ -56,6 +69,7 @@
     <button id="btn-start" class="btn-primary" disabled>スタート！</button>
     <p class="setup-hint" id="setup-hint">がくねんに チェックをいれてね</p>
     <p class="reset-link hidden" id="reset-mistakes-link">🔁の きろくを <a href="#" id="reset-mistakes-btn">リセットする</a></p>
+    <p class="reset-link hidden" id="reset-streaks-link">🔥👑の れんぞくきろくを <a href="#" id="reset-streaks-btn">リセットする</a></p>
   </div>
 
   <div class="setup-card api-card">
@@ -94,6 +108,14 @@
     </div>
     <div class="stars-count"><span id="star-count">0</span> ⭐</div>
   </header>
+
+  <!-- 今の問題の学年の「れんぞく」 -->
+  <div class="streak-bar" id="streak-bar">
+    <span class="streak-grade" id="streak-grade"></span>
+    <span class="streak-chip">🔥 れんぞく <b id="streak-now">0</b> かい</span>
+    <span class="streak-chip">👑 ベスト <b id="streak-best">0</b></span>
+    <span class="streak-live hidden" id="streak-live">ベスト こうしんちゅう！</span>
+  </div>
 
   <div class="stage">
     <div class="mascot-row">
@@ -157,6 +179,18 @@
     <button id="btn-home" class="btn-secondary">がくねんを えらびなおす</button>
   </div>
 </section>
+
+<!-- れんぞくが とぎれたときの けっか・ランキング -->
+<div id="streak-modal" class="streak-modal hidden">
+  <div class="streak-card normal" id="streak-card">
+    <img class="streak-mascot" id="streak-mascot" src="assets/mascot-beaver.png" alt="">
+    <h2 id="streak-title"></h2>
+    <p class="streak-sub" id="streak-sub"></p>
+    <div class="rank-title" id="rank-title"></div>
+    <ol class="rank-list" id="rank-list"></ol>
+    <button id="btn-streak-close" class="btn-primary">もういちど ちょうせん！</button>
+  </div>
+</div>
 
 <!-- ごほうび演出レイヤー -->
 <div id="celebration-layer" aria-hidden="true"></div>

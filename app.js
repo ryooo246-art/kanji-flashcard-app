@@ -1,18 +1,22 @@
 /* ==========================================================
    かんじカード - メインロジック
-   version: v2.2 (2026-10-11)
+   version: v3.0 (2026-12-18)
+   v3.0: 学年ごとの連続正解(記録・ランキング・お祝い) / にがてからひらがな・カタカナを除外 /
+         読みやすいフォントと切り替え / せいかいりつを「いちどで せいかい」の割合に変更
    v2.2: 正解・スキップの直後2秒間は操作を無効化(連打でチェックポイントを飛ばす不具合を修正)
    v2.1: 10問ごとの「つづける」でゲーム画面に戻らない不具合を修正
    v2.0: カタカナの行チェック / 漢字の4択(音声認識とラジオ切替) / 選択肢の自動生成
    ========================================================== */
-const APP_VERSION = 'v2.2';
+const APP_VERSION = 'v3.0';
 
 const state = {
   allWords: [],          // CSV全件 [{grade,kanji,word,reading}]
   wordsByGrade: {},       // カテゴリid -> [words]
   queue: [],              // 今回の出題キュー
   qIndex: 0,
-  correctCount: 0,
+  firstTry: 0,             // 「いちどで せいかい」した問題数(ヒントなし・まちがいなし)
+  judged: 0,               // せいかいりつの分母(ヒントだけで正解した問題は「正解でも不正解でもない」ので数えない)
+  hintUsed: false,         // 今の問題でヒントを使ったか
   stars: 0,
   currentAttemptFails: 0,
   isRecording: false,
@@ -45,6 +49,8 @@ const KATAKANA_ROWS = [
   { id: 'ta-ha', label: 'タ〜ハ行', chars: 'タチツテトナニヌネノハヒフヘホ' },
   { id: 'ma-n', label: 'マ〜ン', chars: 'マミムメモヤユヨラリルレロワヲン' },
 ];
+
+function isKanaGrade(g){ return g === 'hiragana' || g === 'katakana'; }
 
 const PRAISE_WORDS = [
   'すごい！', 'やったね！', 'かんぺき！', 'その ちょうし！', 'てんさい！',
@@ -99,21 +105,26 @@ function shuffle(arr){
 }
 
 /* ---------------- 画面1: 学年セットアップ ---------------- */
-function renderGradeList(){
+// selectedIds: ホームに戻ったとき、前に選んでいたチェックを引き継ぐための一覧(初回は未指定)
+function renderGradeList(selectedIds){
   const list = document.getElementById('grade-list');
   list.innerHTML = '';
+  const isSel = (id, dflt) => selectedIds ? selectedIds.includes(id) : dflt;
 
-  // 苦手復習モード(これまでに間違えた記録があるときだけ選べる)
-  const reviewKanjiCount = Object.values(state.mistakes).filter(c => c > 0).length;
+  // 苦手復習モード(これまでに間違えた「漢字」があるときだけ選べる。ひらがな・カタカナは対象外)
+  const reviewKanjiCount = Object.entries(state.mistakes)
+    .filter(([key, c]) => c > 0 && !isKanaGrade(key.slice(0, key.indexOf(':')))).length;
   const reviewItem = document.createElement('div');
   reviewItem.className = 'grade-item' + (reviewKanjiCount > 0 ? '' : ' disabled');
+  const reviewChecked = reviewKanjiCount > 0 && isSel('review', false);
   reviewItem.innerHTML = `
-    <input type="checkbox" id="grade-review" ${reviewKanjiCount > 0 ? '' : 'disabled'}>
+    <input type="checkbox" id="grade-review" ${reviewKanjiCount > 0 ? '' : 'disabled'} ${reviewChecked ? 'checked' : ''}>
     <label for="grade-review">
       <span>🔁 にがてな かんじ</span>
       ${reviewKanjiCount > 0 ? `<span class="badge-count">${reviewKanjiCount}字</span>` : `<span class="badge-soon">きろくなし</span>`}
     </label>`;
   list.appendChild(reviewItem);
+  if(reviewChecked) reviewItem.classList.add('checked');
   if(reviewKanjiCount > 0){
     const cb = reviewItem.querySelector('input');
     cb.addEventListener('change', ()=>{
@@ -128,10 +139,16 @@ function renderGradeList(){
     item.className = 'grade-item' + (has ? '' : ' disabled');
     const kanjiCount = has ? new Set(state.wordsByGrade[cat.id].map(w=>w.kanji)).size : 0;
     const unit = (cat.id === 'hiragana' || cat.id === 'katakana') ? '文字' : '字';
+    const checked = has && isSel(cat.id, cat.id === 1);
+    // 連続正解の「いま」と「ベスト」(記録があるときだけ小さく表示)
+    const cur = getCurStreak(cat.id), best = getBestStreak(cat.id);
+    const streakMini = (cur > 0 || best > 0)
+      ? `<small class="streak-mini">${cur > 0 ? `🔥いま ${cur}かい` : ''}${cur > 0 && best > 0 ? '　' : ''}${best > 0 ? `👑ベスト ${best}` : ''}</small>`
+      : '';
     item.innerHTML = `
-      <input type="checkbox" id="grade-${cat.id}" ${has? '' : 'disabled'} ${cat.id===1 && has ? 'checked' : ''}>
+      <input type="checkbox" id="grade-${cat.id}" ${has? '' : 'disabled'} ${checked ? 'checked' : ''}>
       <label for="grade-${cat.id}">
-        <span>${cat.label}</span>
+        <span class="grade-main"><span>${cat.label}</span>${streakMini}</span>
         ${has ? `<span class="badge-count">${kanjiCount}${unit}</span>` : `<span class="badge-soon">じゅんびちゅう</span>`}
       </label>`;
     list.appendChild(item);
@@ -147,7 +164,7 @@ function renderGradeList(){
     // カタカナだけ、出題する行を選ぶチェックボックスを表示する
     if(cat.id === 'katakana' && has){
       const sub = document.createElement('div');
-      sub.className = 'sub-options hidden';
+      sub.className = 'sub-options' + (checked ? '' : ' hidden');
       sub.id = 'katakana-rows';
       sub.innerHTML = KATAKANA_ROWS.map(r => `
         <label class="sub-check">
@@ -171,8 +188,16 @@ function renderGradeList(){
 
   const resetLink = document.getElementById('reset-mistakes-link');
   resetLink.classList.toggle('hidden', reviewKanjiCount === 0);
+  document.getElementById('reset-streaks-link').classList.toggle('hidden', !hasAnyStreakRecord());
 
   updateStartButton();
+}
+
+// ホームに戻るとき: 連続正解の表示や🔁の人数を最新にしつつ、チェックの選択は維持する
+function goHome(){
+  const selected = getSelectedGrades();
+  renderGradeList(selected);
+  showScreen('screen-setup');
 }
 
 function getSelectedGrades(){
@@ -220,6 +245,7 @@ function getReviewWords(){
     const idx = key.indexOf(':');
     const gradeStr = key.slice(0, idx);
     const kanji = key.slice(idx+1);
+    if(isKanaGrade(gradeStr)) continue; // ひらがな・カタカナは復習の対象外
     const grade = /^\d+$/.test(gradeStr) ? Number(gradeStr) : gradeStr;
     result.push(...state.allWords.filter(w => w.grade === grade && w.kanji === kanji));
   }
@@ -273,8 +299,11 @@ function startSession(){
   state.answerMode = modeRadio ? modeRadio.value : 'choice';
   state.queue = buildQueue();
   state.qIndex = 0;
-  state.correctCount = 0;
+  state.firstTry = 0;
+  state.judged = 0;
+  state.hintUsed = false;
   state.currentAttemptFails = 0;
+  setInputLock(false);
   showScreen('screen-game');
   renderQuestion();
 }
@@ -315,6 +344,8 @@ function renderQuestion(){
   document.getElementById('feedback-bubble').classList.add('hidden');
   state.currentAttemptFails = 0;
   state.hintRevealCount = 0;
+  state.hintUsed = false;
+  updateStreakBar(q.grade);
 
   const total = state.queue.length;
   document.getElementById('progress-label').textContent = `${state.qIndex} / ${total}`;
@@ -453,6 +484,7 @@ function useChoiceHint(){
 }
 
 function onHintClick(){
+  state.hintUsed = true; // ヒントを使った正解は、連続正解を増やしも減らしもしない
   if(state._qMode === 'choice') useChoiceHint();
   else revealNextHintChar();
 }
@@ -487,20 +519,29 @@ function accuracyPraise(percent){
   return 'よく がんばったね！つづけたら もっと よめるようになるよ！';
 }
 
-function showCheckpoint(){
+// せいかいりつ = 「ヒントなし・まちがいなし」で正解した割合。
+// やり直しで正解しても数字は上がらない。ヒントだけで正解した問題は分母にも分子にも入れない。
+function accuracyText(){
   const attempted = state.qIndex;
-  const percent = attempted > 0 ? Math.round(state.correctCount/attempted*100) : 0;
-  document.getElementById('checkpoint-summary').textContent =
-    `ここまで ${attempted}もん中 ${state.correctCount}もん せいかい！（せいかいりつ ${percent}%） ⭐${state.stars}こ`;
+  if(state.judged <= 0) return { attempted, percent: null, line: `${attempted}もん やったよ！` };
+  const percent = Math.round(state.firstTry / state.judged * 100);
+  return {
+    attempted, percent,
+    line: `${attempted}もん やったよ！ いちどで せいかい ${state.firstTry}もん（せいかいりつ ${percent}%）`
+  };
+}
+
+function showCheckpoint(){
+  const a = accuracyText();
+  document.getElementById('checkpoint-summary').textContent = `ここまで ${a.line} ⭐${state.stars}こ`;
   showScreen('screen-checkpoint');
 }
 
 function finishSession(){
-  const attempted = state.qIndex;
-  const percent = attempted > 0 ? Math.round(state.correctCount/attempted*100) : 0;
-  const praise = accuracyPraise(percent);
+  const a = accuracyText();
+  const praise = a.percent === null ? 'よく がんばったね！' : accuracyPraise(a.percent);
   document.getElementById('done-summary').textContent =
-    `${attempted}もん中 ${state.correctCount}もん せいかい！（せいかいりつ ${percent}%） ⭐${state.stars}こ ゲット！\n${praise}`;
+    `${a.line} ⭐${state.stars}こ ゲット！\n${praise}`;
   showScreen('screen-done');
 }
 
@@ -925,6 +966,12 @@ async function loadMistakes(){
   }else{
     state.mistakes = {};
   }
+  // v3.0: これまでに保存された、ひらがな・カタカナの記録は取り除く(にがては漢字だけ)
+  let purged = false;
+  for(const key of Object.keys(state.mistakes)){
+    if(isKanaGrade(key.slice(0, key.indexOf(':')))){ delete state.mistakes[key]; purged = true; }
+  }
+  if(purged) persistMistakes();
 }
 
 function persistMistakes(){
@@ -932,6 +979,7 @@ function persistMistakes(){
 }
 
 function recordMistake(w){
+  if(isKanaGrade(w.grade)) return; // ひらがな・カタカナは「にがて」に入れない
   const key = mistakeKey(w);
   state.mistakes[key] = (state.mistakes[key] || 0) + 1;
   persistMistakes();
@@ -968,13 +1016,18 @@ function lockInputs(lock){
   });
 }
 
-function scheduleNext(){
+// pendingResult: 連続正解が途切れたときの結果。2秒の読み表示のあとに結果画面を出し、閉じたら次へ進む
+function scheduleNext(pendingResult){
   state._advancing = true;
   lockInputs(true);
   setTimeout(()=>{
     state._advancing = false;
     lockInputs(false);
-    proceedAfterAnswer();
+    if(pendingResult){
+      openStreakResult(pendingResult, 'つぎへ', proceedAfterAnswer);
+    }else{
+      proceedAfterAnswer();
+    }
   }, 2000);
 }
 
@@ -982,6 +1035,9 @@ function onSkip(){
   if(state._advancing) return;
   const q = state.queue[state.qIndex];
   if(!q) return;
+  state.judged++;                       // スキップは「できなかった」扱い
+  const ended = endStreak(q.grade);     // 連続正解はその学年だけ0に戻る
+  updateStreakBar(q.grade);
   const hint = document.getElementById('reading-hint');
   hint.textContent = q.reading;
   hint.classList.remove('hidden');
@@ -993,14 +1049,13 @@ function onSkip(){
     });
   }
   state.qIndex++;
-  scheduleNext();
+  scheduleNext(ended);
 }
 
 /* ---------------- 正解・不正解の処理 ---------------- */
 function onCorrect(){
   if(state._advancing) return;
   const q = state.queue[state.qIndex];
-  state.correctCount++;
   state.stars++;
   document.getElementById('star-count').textContent = state.stars;
   const praise = PRAISE_WORDS[Math.floor(Math.random()*PRAISE_WORDS.length)];
@@ -1009,6 +1064,19 @@ function onCorrect(){
   playChime();
   fireCelebration();
   playMascotHappy();
+
+  // せいかいりつ・連続正解の集計
+  //  - まちがいなし・ヒントなし: せいかい(連続 +1)
+  //  - まちがいなし・ヒントあり: 正解でも不正解でもない(連続はそのまま・せいかいりつにも入れない)
+  //  - 一度まちがえた問題: 連続はまちがえた時点で0に戻っているので、ここでは変えない
+  const clean = state.currentAttemptFails === 0;
+  if(clean && !state.hintUsed){
+    state.firstTry++;
+    state.judged++;
+    onStreakUp(q.grade);
+  }else if(!clean){
+    state.judged++;
+  }
   // 正解の読みを2秒間表示してから次の問題へ
   const hint = document.getElementById('reading-hint');
   hint.textContent = q.reading;
@@ -1040,6 +1108,15 @@ function onIncorrect(heard){
   shakeTarget.classList.remove('shake-soft'); void shakeTarget.offsetWidth; shakeTarget.classList.add('shake-soft');
   if(state.currentAttemptFails >= 2 && state._qMode !== 'choice'){
     revealNextHintChar();
+  }
+
+  // 連続正解が途切れたら、その学年だけ0に戻し、結果とランキングを見せる
+  // (連続が0のときは、これまでどおりやさしい声かけだけ)
+  const ended = endStreak(q.grade);
+  updateStreakBar(q.grade);
+  if(ended){
+    setInputLock(true); // 結果画面が出るまでの間、答えを押せないようにする
+    setTimeout(()=> openStreakResult(ended, 'もういちど ちょうせん！', null), 800);
   }
 }
 
@@ -1182,6 +1259,273 @@ function celebrateRibbon(layer){
   }
 }
 
+/* ==========================================================
+   v3.0: 学年ごとの連続正解
+   - 数える単位: 1〜6年生・ひらがな・カタカナを別々に数える(複数選んでいても学年ごと)
+   - 「ヒントなし・まちがいなし」で正解 → +1
+   - ヒントを使った正解 → そのまま(増えも減りもしない)
+   - まちがい / つぎへ(スキップ) → その学年だけ0に戻り、結果とランキングを見せる
+   - 途中でやめても、まちがえない限り「いま○かい」はこの端末に残る
+   - ランキングは「連続が途切れた記録」。上位10件を学年ごとに保存し、5件を表示する
+   ========================================================== */
+const STREAK_STORE = 'kanji_streaks_v1';
+const STREAK_RANK_KEEP = 10;      // 保存する件数
+const STREAK_RANK_SHOW = 5;       // 結果画面に出す件数
+const STREAK_RECORD_MIN = 3;      // 連続中の「しんきろく」大演出は、ベストがこの回数以上のときだけ(1〜2回の記録で毎回騒がないため)
+const STREAK_MILESTONES = {
+  5: '5かい れんぞく！', 10: '10かい れんぞく！すごい！', 20: '20かい！ てんさい！',
+  30: '30かい！！ すごすぎる！', 50: '50かい！！ でんせつ！', 100: '100かい！！！ かんじマスター！'
+};
+
+state.streaks = { cur: {}, rank: {} };   // cur: 学年 -> いまの連続 / rank: 学年 -> [{n, d}] (多い順)
+
+async function loadStreaks(){
+  const raw = await store.get(STREAK_STORE);
+  state.streaks = { cur: {}, rank: {} };
+  if(!raw) return;
+  try{
+    const o = JSON.parse(raw) || {};
+    if(o.cur && typeof o.cur === 'object') state.streaks.cur = o.cur;
+    if(o.rank && typeof o.rank === 'object') state.streaks.rank = o.rank;
+  }catch(e){ /* 壊れていたら空から始める */ }
+}
+
+function persistStreaks(){
+  store.set(STREAK_STORE, JSON.stringify(state.streaks)).catch(()=>{});
+}
+
+function getCurStreak(grade){ return state.streaks.cur[String(grade)] || 0; }
+function getBestStreak(grade){
+  const list = state.streaks.rank[String(grade)];
+  return (list && list.length) ? list[0].n : 0;
+}
+function hasAnyStreakRecord(){
+  return Object.values(state.streaks.cur).some(n => n > 0) ||
+         Object.values(state.streaks.rank).some(l => l && l.length > 0);
+}
+
+function todayStr(){
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function fmtDate(s){
+  const [y, m, d] = String(s).split('-').map(Number);
+  if(!y) return '';
+  return y === new Date().getFullYear() ? `${m}/${d}` : `${y}/${m}/${d}`;
+}
+
+// 順位 = 自分より多い記録の数 + 1 (同じ回数は同じ順位。先に出した記録のほうが上に並ぶ)
+function rankNumber(list, n){ return list.filter(e => e.n > n).length + 1; }
+
+// 正解(ヒントなし・まちがいなし)で +1
+function onStreakUp(grade){
+  const key = String(grade);
+  const prev = getCurStreak(grade);
+  const cur = prev + 1;
+  state.streaks.cur[key] = cur;
+  persistStreaks();
+  const best = getBestStreak(grade);
+  updateStreakBar(grade, true);
+
+  const passedBest = best >= STREAK_RECORD_MIN && cur > best && prev <= best; // ベストを抜いた最初の1問
+  if(passedBest){
+    showStreakToast(`🏆 じこベスト こうしん！ ${cur}かい`, 'record');
+    fireBigCelebration();
+    playFanfare();
+  }else if(STREAK_MILESTONES[cur] || (cur > 100 && cur % 50 === 0)){
+    showStreakToast('🔥 ' + (STREAK_MILESTONES[cur] || `${cur}かい！！！ もう たつじん！`), 'milestone');
+    fireBigCelebration();
+  }
+}
+
+// まちがい・スキップで連続が途切れたとき。連続が0だったら null(何も見せない)
+function endStreak(grade){
+  const key = String(grade);
+  const n = getCurStreak(grade);
+  if(n <= 0) return null;
+  state.streaks.cur[key] = 0;
+
+  const list = (state.streaks.rank[key] || []).slice();
+  const prevBest = list.length ? list[0].n : 0;
+  const rankNum = rankNumber(list, n);
+  const entry = { n, d: todayStr() };
+  let idx = list.findIndex(e => e.n < n);
+  if(idx < 0) idx = list.length;
+  list.splice(idx, 0, entry);
+  state.streaks.rank[key] = list.slice(0, STREAK_RANK_KEEP);
+  persistStreaks();
+
+  let kind = 'normal';
+  if(prevBest === 0) kind = 'first';
+  else if(n > prevBest) kind = 'record';
+  else if(n === prevBest) kind = 'tie';
+  else if(rankNum <= STREAK_RANK_SHOW) kind = 'top';
+  return { grade, n, prevBest, rankNum, list, entry, kind };
+}
+
+/* ---- ゲーム画面の「れんぞく」表示 ---- */
+function updateStreakBar(grade, bump){
+  const bar = document.getElementById('streak-bar');
+  if(!bar) return;
+  const cur = getCurStreak(grade), best = getBestStreak(grade);
+  document.getElementById('streak-grade').textContent = CATEGORY_LABELS[grade] || '';
+  document.getElementById('streak-now').textContent = cur;
+  document.getElementById('streak-best').textContent = best;
+  document.getElementById('streak-live').classList.toggle('hidden', !(best >= STREAK_RECORD_MIN && cur > best));
+  bar.classList.toggle('on-fire', cur >= 5);
+  if(bump){
+    const now = document.getElementById('streak-now');
+    now.classList.remove('bump'); void now.offsetWidth; now.classList.add('bump');
+  }
+}
+
+function setInputLock(lock){
+  document.getElementById('screen-game').classList.toggle('input-lock', !!lock);
+}
+
+function showStreakToast(text, kind){
+  const el = document.createElement('div');
+  el.className = 'streak-toast ' + (kind || '');
+  el.textContent = text;
+  document.getElementById('celebration-layer').appendChild(el);
+  setTimeout(()=> el.remove(), 2200);
+}
+
+/* ---- 派手なお祝い(記録更新・区切りの回数) ---- */
+function fireBigCelebration(){
+  const layer = document.getElementById('celebration-layer');
+  celebrateConfetti(layer);
+  celebrateSparkle(layer);
+  celebratePetal(layer);
+  celebrateRibbon(layer);
+  setTimeout(()=> celebrateConfetti(layer), 500);
+  setTimeout(()=> celebrateSparkle(layer), 800);
+}
+
+// 少し長めのファンファーレ(やさしい音色のまま、音数だけ増やす)
+function playFanfare(){
+  try{
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const seq = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5, 1318.5];
+    seq.forEach((freq, i) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const start = audioCtx.currentTime + i*0.13;
+      const len = i === seq.length-1 ? 0.7 : 0.22;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.22, start+0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start+len);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(start+len+0.05);
+    });
+  }catch(e){ /* サウンド再生に失敗しても無視 */ }
+}
+
+/* ---- 連続が途切れたときの結果画面(ランキング) ---- */
+function streakResultTexts(r){
+  const toBest = r.prevBest - r.n;
+  switch(r.kind){
+    case 'record': return {
+      icon: '🏆', cls: 'record',
+      title: '🏆 しんきろく！！ 🏆',
+      sub: `${r.n}かい れんぞく！\nいままでの 1ばん(${r.prevBest}かい)を こえたよ！！\nてんさい！ すごすぎる！！`
+    };
+    case 'first': return {
+      icon: '🌟', cls: 'first',
+      title: '🌟 はじめての きろく！',
+      sub: `${r.n}かい れんぞく できたよ！\nここから ランキングが はじまるよ`
+    };
+    case 'tie': return {
+      icon: '✨', cls: 'tie',
+      title: '✨ ベストと おなじ！',
+      sub: `${r.n}かい れんぞく！\nあと 1かい のばせば しんきろくだよ！`
+    };
+    case 'top': return {
+      icon: '🎉', cls: 'top',
+      title: `🎉 ${r.rankNum}いに ランクイン！`,
+      sub: `${r.n}かい れんぞく！ すごいね！\nベストまで あと ${toBest}かい！`
+    };
+    default: return {
+      icon: '🌱', cls: 'normal',
+      title: `${r.n}かい れんぞく！`,
+      sub: `よく がんばったね！\nベストまで あと ${toBest}かい！`
+    };
+  }
+}
+
+function openStreakResult(r, btnLabel, afterClose){
+  const t = streakResultTexts(r);
+  const modal = document.getElementById('streak-modal');
+  const card = document.getElementById('streak-card');
+  card.className = 'streak-card ' + t.cls;
+  document.getElementById('streak-title').textContent = t.title;
+  document.getElementById('streak-sub').textContent = t.sub;
+  document.getElementById('rank-title').textContent = `${CATEGORY_LABELS[r.grade] || ''} の ランキング`;
+
+  // ランキング(上位5件)。今回の記録には ★ をつける。5位より下なら、末尾に今回の記録を足す
+  const ol = document.getElementById('rank-list');
+  ol.innerHTML = '';
+  const addRow = (e, isMe) => {
+    const li = document.createElement('li');
+    li.className = 'rank-row' + (isMe ? ' me' : '');
+    li.innerHTML = `
+      <span class="rank-no">${rankNumber(r.list, e.n)}</span>
+      <span class="rank-n">${isMe ? '★ ' : ''}${e.n}かい</span>
+      <span class="rank-date">${isMe ? 'こんかい' : fmtDate(e.d)}</span>`;
+    ol.appendChild(li);
+  };
+  const shown = r.list.slice(0, STREAK_RANK_SHOW);
+  shown.forEach(e => addRow(e, e === r.entry));
+  if(!shown.includes(r.entry)){
+    const gap = document.createElement('li');
+    gap.className = 'rank-gap';
+    gap.textContent = '⋮';
+    ol.appendChild(gap);
+    addRow(r.entry, true);
+  }
+
+  const mascot = document.getElementById('streak-mascot');
+  const happy = r.kind !== 'normal';
+  mascot.src = happy ? MASCOT_HAPPY_SRC : MASCOT_NORMAL_SRC;
+
+  const btn = document.getElementById('btn-streak-close');
+  btn.textContent = btnLabel;
+  state._streakAfterClose = afterClose || null;
+  modal.classList.remove('hidden');
+  setInputLock(true);
+
+  // お祝いの大きさは記録の種類で変える(いちばん大げさなのは「しんきろく」)
+  if(r.kind === 'record'){
+    playFanfare();
+    fireBigCelebration();
+    setTimeout(fireBigCelebration, 1100);
+    setTimeout(fireBigCelebration, 2200);
+  }else if(r.kind === 'top' || r.kind === 'tie'){
+    playChime();
+    fireCelebration();
+    setTimeout(fireCelebration, 600);
+  }else if(r.kind === 'first'){
+    playChime();
+    fireCelebration();
+  }
+}
+
+function closeStreakResult(){
+  document.getElementById('streak-modal').classList.add('hidden');
+  setInputLock(false);
+  const cb = state._streakAfterClose;
+  state._streakAfterClose = null;
+  if(cb) cb();
+}
+
+function resetStreakRecords(){
+  state.streaks = { cur: {}, rank: {} };
+  persistStreaks();
+}
+
 /* ---------------- 設定の保存・読み込み(答え方 / カタカナの行) ---------------- */
 const ANSWER_MODE_STORE = 'kanji_answer_mode_v1';
 const KATA_ROWS_STORE = 'kanji_kata_rows_v1';
@@ -1191,6 +1535,22 @@ async function loadAnswerMode(){
   state.answerMode = (v === 'voice') ? 'voice' : 'choice';
   const radio = document.querySelector(`input[name="answer-mode"][value="${state.answerMode}"]`);
   if(radio) radio.checked = true;
+}
+
+/* ---------------- v3.0: もじのかたち(問題の文字・選択肢のフォント) ---------------- */
+const FONT_STORE = 'kanji_font_v1';
+const FONT_CHOICES = ['klee', 'ud', 'maru', 'pop'];
+const DEFAULT_FONT = 'klee';
+
+function applyFont(id){
+  const f = FONT_CHOICES.includes(id) ? id : DEFAULT_FONT;
+  document.body.dataset.font = f;
+  const sel = document.getElementById('font-select');
+  if(sel) sel.value = f;
+}
+
+async function loadFont(){
+  applyFont(await store.get(FONT_STORE));
 }
 
 async function loadKatakanaRows(){
@@ -1207,8 +1567,20 @@ async function loadKatakanaRows(){
 /* ---------------- 初期化 ---------------- */
 function bindEvents(){
   document.getElementById('btn-start').addEventListener('click', startSession);
-  document.getElementById('btn-back').addEventListener('click', ()=>showScreen('screen-setup'));
-  document.getElementById('btn-home').addEventListener('click', ()=>showScreen('screen-setup'));
+  document.getElementById('btn-back').addEventListener('click', goHome);
+  document.getElementById('btn-home').addEventListener('click', goHome);
+  document.getElementById('btn-streak-close').addEventListener('click', closeStreakResult);
+  document.getElementById('font-select').addEventListener('change', (e)=>{
+    applyFont(e.target.value);
+    store.set(FONT_STORE, e.target.value);
+  });
+  document.getElementById('reset-streaks-btn').addEventListener('click', (e)=>{
+    e.preventDefault();
+    if(confirm('れんぞくせいかいの きろく(いまの かいすうと ランキング)を ぜんぶ けしますか？')){
+      resetStreakRecords();
+      goHome();
+    }
+  });
   document.getElementById('btn-play-audio').addEventListener('click', ()=>{
     const q = state.queue[state.qIndex];
     if(q) speakReading(q.reading);
@@ -1245,6 +1617,8 @@ function bindEvents(){
   if(verEl) verEl.textContent = APP_VERSION;
   await loadApiKey();
   await loadMistakes();
+  await loadStreaks();
+  await loadFont();
   await loadAnswerMode();
   await loadKatakanaRows();
   await loadData();

@@ -1,5 +1,8 @@
-/* version: v2.0 (2026-10-04) */
+/* version: v3.0 (2026-12-18) */
 :root{
+  /* v3.0: 問題の文字・選択肢に使う「読みやすい」フォント(ホームの「もじの かたち」で切り替え) */
+  --font-read:'Klee One','Zen Maru Gothic',sans-serif;
+  --weight-read:600;
   --mint-bg-1:#EAF9F2;
   --mint-bg-2:#D9F4E8;
   --mint:#7FD1B9;
@@ -32,6 +35,11 @@ body{
 }
 
 h1,h2{font-family:'Mochiy Pop One', sans-serif; font-weight:400; margin:0;}
+
+body[data-font="klee"]{--font-read:'Klee One','Zen Maru Gothic',sans-serif; --weight-read:600;}
+body[data-font="ud"]{--font-read:'BIZ UDPGothic','Zen Maru Gothic',sans-serif; --weight-read:700;}
+body[data-font="maru"]{--font-read:'Zen Maru Gothic',sans-serif; --weight-read:900;}
+body[data-font="pop"]{--font-read:'Mochiy Pop One',sans-serif; --weight-read:400;}
 
 .hidden{display:none !important;}
 
@@ -203,14 +211,15 @@ h1,h2{font-family:'Mochiy Pop One', sans-serif; font-weight:400; margin:0;}
 .kanji-badge{
   position:absolute; top:-18px; left:50%; transform:translateX(-50%);
   background:linear-gradient(135deg, var(--mint-deep), var(--mint-deep-2));
-  color:#fff; font-family:'Mochiy Pop One';
+  color:#fff; font-family:var(--font-read); font-weight:var(--weight-read);
   width:52px; height:52px; border-radius:50%;
   display:flex; align-items:center; justify-content:center;
   font-size:1.5rem; box-shadow:0 6px 14px rgba(63,169,138,.4);
   border:3px solid #fff;
 }
 .word-display{
-  font-family:'Mochiy Pop One', sans-serif;
+  font-family:var(--font-read);
+  font-weight:var(--weight-read);
   font-size:3.1rem;
   color:var(--text);
   margin-top:14px;
@@ -277,7 +286,8 @@ h1,h2{font-family:'Mochiy Pop One', sans-serif; font-weight:400; margin:0;}
   width:100%; margin-top:22px;
 }
 .quiz-choice-btn{
-  font-family:'Mochiy Pop One', sans-serif;
+  font-family:var(--font-read);
+  font-weight:var(--weight-read);
   font-size:2.2rem;
   padding:18px 0;
   border-radius:var(--radius-md);
@@ -402,3 +412,131 @@ h1,h2{font-family:'Mochiy Pop One', sans-serif; font-weight:400; margin:0;}
 .quiz-choice-btn.removed{opacity:.25; text-decoration:line-through;}
 
 .app-version{font-size:.7rem; color:var(--text-soft); margin-top:4px; opacity:.7;}
+
+/* ==================== v3.0 ==================== */
+
+/* ---- もじの かたち(フォント切り替え) ---- */
+.font-block{margin-top:14px;}
+.font-preview{
+  margin-top:8px; padding:10px 12px; text-align:center;
+  background:var(--mint-bg-1); border-radius:var(--radius-md);
+  font-family:var(--font-read); font-weight:var(--weight-read);
+  font-size:1.6rem; color:var(--text); letter-spacing:.06em;
+}
+
+/* ---- ホームの学年リスト: れんぞく表示 ---- */
+.grade-main{display:flex; flex-direction:column; gap:2px;}
+.streak-mini{font-size:.7rem; color:#b07d1c; font-weight:700;}
+
+.reset-link + .reset-link{margin-top:4px;}
+
+/* ---- ゲーム画面: れんぞくバー ---- */
+.streak-bar{
+  width:100%; display:flex; align-items:center; justify-content:center;
+  flex-wrap:wrap; gap:6px 8px; margin:2px 0 4px;
+  font-size:.8rem; font-weight:700; color:var(--text);
+}
+.streak-grade{
+  background:var(--mint-deep); color:#fff; border-radius:999px;
+  padding:3px 12px; font-size:.78rem;
+}
+.streak-chip{
+  background:#fff; border-radius:999px; padding:3px 12px;
+  box-shadow:0 3px 8px rgba(63,169,138,.15);
+}
+.streak-chip b{font-size:1.05rem; color:var(--mint-deep-2); display:inline-block; min-width:1ch;}
+.streak-bar.on-fire .streak-chip:first-of-type{background:#FFF3D6; color:#a8650b;}
+.streak-bar.on-fire .streak-chip:first-of-type b{color:#d9730d;}
+.streak-live{
+  background:linear-gradient(135deg,#FFE29A,#FFB6C8); color:#7a3a10;
+  border-radius:999px; padding:3px 12px; animation:live-pulse 1.1s ease-in-out infinite;
+}
+@keyframes live-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
+#streak-now.bump{animation:num-bump .5s ease;}
+@keyframes num-bump{0%{transform:scale(1)}40%{transform:scale(1.9)}100%{transform:scale(1)}}
+
+/* 結果画面が出るまで(または出ている間)、答えのボタンなどを押せなくする */
+.input-lock .stage{pointer-events:none;}
+
+/* ---- れんぞくの 区切り・記録更新のトースト ---- */
+.streak-toast{
+  position:fixed; top:30%; left:50%;
+  transform:translate(-50%,-30px);
+  font-family:'Mochiy Pop One'; font-size:1.5rem; color:#a8650b;
+  background:#fff8e1; border:4px solid #FFE29A;
+  padding:14px 26px; border-radius:999px; box-shadow:var(--shadow);
+  opacity:0; white-space:nowrap; max-width:94vw; text-align:center;
+  animation:streak-toast-in 2.1s ease forwards;
+}
+.streak-toast.record{
+  font-size:1.7rem; color:#fff;
+  background:linear-gradient(135deg,#ff9fb8,#ffcf5c,#7FD1B9);
+  border-color:#fff;
+}
+@keyframes streak-toast-in{
+  0%{opacity:0; transform:translate(-50%,-10px) scale(.5);}
+  15%{opacity:1; transform:translate(-50%,-30px) scale(1.2);}
+  30%{transform:translate(-50%,-30px) scale(1);}
+  80%{opacity:1; transform:translate(-50%,-30px) scale(1);}
+  100%{opacity:0; transform:translate(-50%,-50px) scale(1);}
+}
+
+/* ---- れんぞくが とぎれたときの 結果画面 ---- */
+.streak-modal{
+  position:fixed; inset:0; z-index:40;
+  background:rgba(47,93,80,.45);
+  display:flex; align-items:center; justify-content:center;
+  padding:18px; overflow-y:auto;
+  animation:modal-fade .3s ease;
+}
+@keyframes modal-fade{from{opacity:0}to{opacity:1}}
+.streak-card{
+  width:100%; max-width:380px; background:#fff; border-radius:var(--radius-lg);
+  box-shadow:0 14px 40px rgba(0,0,0,.25); padding:20px 20px 24px; text-align:center;
+  border:5px solid var(--mint-bg-2);
+  animation:card-in .4s ease;
+}
+.streak-card h2{font-size:1.5rem; color:var(--mint-deep-2); margin:4px 0 8px;}
+.streak-sub{white-space:pre-line; font-weight:700; color:var(--text-soft); line-height:1.7; margin:0 0 14px;}
+.streak-mascot{width:84px; height:auto; filter:drop-shadow(0 6px 8px rgba(63,169,138,.25));}
+.streak-card.record{
+  border:6px solid transparent;
+  background:
+    linear-gradient(#fff,#fff) padding-box,
+    linear-gradient(135deg,#ff9fb8,#ffcf5c,#7FD1B9,#A9E2FF) border-box;
+}
+.streak-card.record h2{
+  font-size:1.9rem;
+  color:#d9480f;   /* 読みやすさのため、グラデーション文字ではなく濃い単色+白ふちにする */
+  text-shadow:2px 2px 0 #fff, -2px -2px 0 #fff, 2px -2px 0 #fff, -2px 2px 0 #fff, 0 4px 10px rgba(255,179,0,.5);
+  animation:live-pulse 1s ease-in-out infinite;
+}
+.streak-card.record .streak-mascot{animation:beaver-dance 0.9s ease-in-out infinite;}
+@keyframes beaver-dance{
+  0%,100%{transform:translateY(0) rotate(-6deg) scale(1);}
+  50%{transform:translateY(-16px) rotate(6deg) scale(1.12);}
+}
+.streak-card.top h2,.streak-card.tie h2,.streak-card.first h2{color:#d9730d;}
+
+.rank-title{font-weight:900; color:var(--mint-deep-2); margin:4px 0 8px; font-size:.95rem;}
+.rank-list{list-style:none; margin:0 0 18px; padding:0; display:flex; flex-direction:column; gap:6px;}
+.rank-row{
+  display:flex; align-items:center; gap:10px;
+  background:var(--mint-bg-1); border-radius:14px; padding:8px 14px;
+  font-weight:700; color:var(--text);
+}
+.rank-row.me{
+  background:linear-gradient(135deg,#FFF3D6,#FFE0EA);
+  border:2px solid #ffc94d; color:#a8650b; transform:scale(1.03);
+}
+.rank-no{
+  width:26px; height:26px; flex:none; border-radius:50%;
+  background:var(--mint-deep); color:#fff; font-size:.85rem;
+  display:flex; align-items:center; justify-content:center;
+}
+.rank-row:first-child .rank-no{background:#f2a900;}
+.rank-n{flex:1; text-align:left; font-size:1.05rem;}
+.rank-date{font-size:.75rem; color:var(--text-soft);}
+.rank-row.me .rank-date{color:#a8650b;}
+.rank-gap{text-align:center; color:var(--text-soft); line-height:1;}
+.streak-card .btn-primary{width:100%;}
